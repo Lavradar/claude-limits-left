@@ -1,0 +1,6 @@
+{
+  "name": "limits-left",
+  "version": "0.1.0",
+  "description": "Shows how much of the 5-hour and weekly usage limits is left, above the prompt and in the status line",
+  "types": "./types/index.d.ts"
+}

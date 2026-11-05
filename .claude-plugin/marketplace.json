@@ -1,0 +1,5 @@
+{
+  "name": "claude-limits-left",
+  "owner": { "name": "Lavradar" },
+  "plugins": [{ "name": "limits-left", "source": "./" }]
+}
