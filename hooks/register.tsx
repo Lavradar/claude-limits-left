@@ -28,10 +28,8 @@ const leftOf = (l: Limit) => Math.max(0, Math.round((100 - l.percentUsed) * 10) 
 const colorOf = (left: number) =>
   left <= 10 ? 'error' : left <= 30 ? 'warning' : 'success'
 
-const bar = (left: number, cells = 10) => {
-  const full = Math.round((left / 100) * cells)
-  return '█'.repeat(full) + '░'.repeat(cells - full)
-}
+// Words that make /limits hide the band; anything else shows it.
+const HIDE_WORDS = ['скрыть', 'спрятать', 'hide', 'off']
 
 // Relative, so the cloud container's time zone never shows through.
 const resetIn = (resetsAt: string | undefined, at: number) => {
@@ -96,6 +94,11 @@ async function store($: EngineInterface, list: readonly Limit[]) {
   }
 }
 
+async function hide($: EngineInterface) {
+  await update($, isHidden, () => true)
+  $.ui.toast('Полоски лимитов скрыты. Вернуть: /limits', { timeoutMs: 6000 })
+}
+
 async function tick($: EngineInterface) {
   const at = await $.clock.now()
   await update($, now, () => at)
@@ -106,7 +109,8 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'limits',
-      description: 'Показать или скрыть остаток лимитов над полем ввода',
+      description: 'Показать остаток лимитов над полем ввода («/limits скрыть» — убрать)',
+      argumentHint: '[скрыть]',
     })
 
     const { rateLimits } = await $.session.usage()
@@ -124,15 +128,20 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('command.run', { command: 'limits' }, async $ => {
-    const hidden = !(await read($, isHidden))
-    await update($, isHidden, () => hidden)
+  on('command.run', { command: 'limits' }, async ($, e) => {
+    const toHide = HIDE_WORDS.includes(e.args.trim().toLowerCase())
+    await update($, isHidden, () => toHide)
     const list = await read($, limits)
-    const text =
-      list.length > 0 ? line(list, await $.clock.now()) : 'Данных о лимитах пока нет.'
-    return {
-      text: `${text}\nПанель над полем ввода ${hidden ? 'скрыта' : 'показана'} (/limits — переключить).`,
-    }
+    const figures =
+      list.length > 0
+        ? line(list, await $.clock.now())
+        : hasMeasured
+          ? 'Данных о лимитах нет: их сообщают только при входе по подписке Pro/Max.'
+          : 'Данных о лимитах пока нет: они придут с первым ответом Claude.'
+    const band = toHide
+      ? 'Полоски над полем ввода скрыты. Вернуть: /limits'
+      : 'Полоски над полем ввода включены. Убрать: /limits скрыть'
+    return { text: `${figures}\n${band}` }
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
@@ -143,24 +152,37 @@ export const register: Register = on => {
 
     const at = (await read($, now)) || (await $.clock.now())
     const { Box, Text, Button } = $.ui.resolve(e)
+    // The app draws a thin track; the terminal a one-row one.
+    const isTerminal = e.surface === 'terminal'
+    const track = isTerminal ? 'userMessageBackground' : 'promptBorder'
+    const barHeight = isTerminal ? 1 : 0.3
 
     return (
-      <Box flexDirection="column">
-        {list.map(l => {
-          const left = leftOf(l)
-          const reset = resetIn(l.resetsAt, at)
-          return (
-            <Box key={l.kind}>
-              <Text>
-                <Text dimColor>{nameOf(l.kind).padEnd(7)} </Text>
-                <Text color={colorOf(left)}>{bar(left)}</Text>
-                <Text> осталось {left}%</Text>
-                {reset ? <Text dimColor> · {reset}</Text> : null}
-              </Text>
-            </Box>
-          )
-        })}
-        <Button key="hide" label="Скрыть" onPress={() => update($, isHidden, () => true)} />
+      <Box gap="sm" justifyContent="space-between">
+        <Box flexDirection="column" gap="xs" flexGrow={1}>
+          {list.map(l => {
+            const left = leftOf(l)
+            const reset = resetIn(l.resetsAt, at)
+            return (
+              <Box key={`row-${l.kind}`} gap="sm" alignItems="center">
+                <Box width={12}>
+                  <Text dimColor>{nameOf(l.kind)}</Text>
+                </Box>
+                <Box width={20} height={barHeight} backgroundColor={track}>
+                  <Box
+                    width={`${Math.round(left)}%`}
+                    height={barHeight}
+                    backgroundColor={colorOf(left)}
+                  />
+                </Box>
+                <Text>
+                  осталось {left}%{reset ? <Text dimColor> · {reset}</Text> : null}
+                </Text>
+              </Box>
+            )
+          })}
+        </Box>
+        <Button key="hide" label="Скрыть" onPress={() => hide($)} />
       </Box>
     )
   })
